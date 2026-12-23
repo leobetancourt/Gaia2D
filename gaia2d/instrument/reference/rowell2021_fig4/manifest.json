@@ -1,0 +1,189 @@
+{
+  "source_pdf": "data/Rowell+2021.pdf",
+  "figure": 4,
+  "pdf_page": 6,
+  "method": "nearest RGB inversion of each embedded panel colorbar",
+  "coordinates": "AL and AC in detector pixels; NPZ value rows increase in AC",
+  "values": "G0: unit-integral density in detector pixel coordinates; G1-G3: plotted amplitudes",
+  "normalization": "G0: unit nested trapezoidal integral over saved AL/AC support; G1-G3 unchanged",
+  "limitations": "G0 is the mean; G1-G3 are signed bases, not physical PSFs. Remaining 27 bases and observation-specific weights are unavailable in this figure.",
+  "panels": [
+    {
+      "fov": 1,
+      "component": "G0",
+      "kind": "mean_psf",
+      "csv": "fov1_g0.csv.gz",
+      "npz": "fov1_g0.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "log10",
+      "original_integral": 0.9431038749122724,
+      "scale_factor": 1.0603285879755504,
+      "saved_integral": 1.0,
+      "colorbar_limits": [
+        -4.5,
+        -0.5
+      ],
+      "rgb_error_median": 1.0,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 4.898979485566356
+    },
+    {
+      "fov": 1,
+      "component": "G1",
+      "kind": "signed_basis",
+      "csv": "fov1_g1.csv.gz",
+      "npz": "fov1_g1.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 2.1706850316307063,
+      "scale_factor": 1.0,
+      "saved_integral": 2.1706850316307063,
+      "colorbar_limits": [
+        -1.0,
+        1.0
+      ],
+      "rgb_error_median": 0.0,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 3.1622776601683795
+    },
+    {
+      "fov": 1,
+      "component": "G2",
+      "kind": "signed_basis",
+      "csv": "fov1_g2.csv.gz",
+      "npz": "fov1_g2.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 0.752453873734183,
+      "scale_factor": 1.0,
+      "saved_integral": 0.752453873734183,
+      "colorbar_limits": [
+        -0.5,
+        0.5
+      ],
+      "rgb_error_median": 1.4142135623730951,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 4.123105625617661
+    },
+    {
+      "fov": 1,
+      "component": "G3",
+      "kind": "signed_basis",
+      "csv": "fov1_g3.csv.gz",
+      "npz": "fov1_g3.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 1.1662598584268742,
+      "scale_factor": 1.0,
+      "saved_integral": 1.1662598584268742,
+      "colorbar_limits": [
+        -0.5,
+        0.5
+      ],
+      "rgb_error_median": 1.4142135623730951,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 6.0
+    },
+    {
+      "fov": 2,
+      "component": "G0",
+      "kind": "mean_psf",
+      "csv": "fov2_g0.csv.gz",
+      "npz": "fov2_g0.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "log10",
+      "original_integral": 0.9671431555729376,
+      "scale_factor": 1.0339730930604558,
+      "saved_integral": 0.9999999999999999,
+      "colorbar_limits": [
+        -5.0,
+        -0.5
+      ],
+      "rgb_error_median": 1.0,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 3.1622776601683795
+    },
+    {
+      "fov": 2,
+      "component": "G1",
+      "kind": "signed_basis",
+      "csv": "fov2_g1.csv.gz",
+      "npz": "fov2_g1.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 2.1851147932455794,
+      "scale_factor": 1.0,
+      "saved_integral": 2.1851147932455794,
+      "colorbar_limits": [
+        -1.0,
+        1.0
+      ],
+      "rgb_error_median": 0.0,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 3.1622776601683795
+    },
+    {
+      "fov": 2,
+      "component": "G2",
+      "kind": "signed_basis",
+      "csv": "fov2_g2.csv.gz",
+      "npz": "fov2_g2.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 0.6872305176800471,
+      "scale_factor": 1.0,
+      "saved_integral": 0.6872305176800471,
+      "colorbar_limits": [
+        -0.5,
+        0.5
+      ],
+      "rgb_error_median": 1.0,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 8.06225774829855
+    },
+    {
+      "fov": 2,
+      "component": "G3",
+      "kind": "signed_basis",
+      "csv": "fov2_g3.csv.gz",
+      "npz": "fov2_g3.npz",
+      "shape": [
+        392,
+        452
+      ],
+      "colorbar_scale": "linear",
+      "original_integral": 1.114598131988017,
+      "scale_factor": 1.0,
+      "saved_integral": 1.114598131988017,
+      "colorbar_limits": [
+        -0.6,
+        0.6
+      ],
+      "rgb_error_median": 1.4142135623730951,
+      "rgb_error_p99": 2.8284271247461903,
+      "rgb_error_max": 3.1622776601683795
+    }
+  ],
+  "source_doi": "https://doi.org/10.1051/0004-6361/202039448"
+}

@@ -1,0 +1,106 @@
+{
+  "normalization": "unit trapezoidal integral in AL detector pixels over saved support",
+  "wing_extrapolation": false,
+  "profiles": [
+    {
+      "fov": 1,
+      "nu_eff": 1.24,
+      "original_integral": 0.944789930836177,
+      "scale_factor": 1.0584363437435873,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 1,
+      "nu_eff": 1.36,
+      "original_integral": 0.9515092147104726,
+      "scale_factor": 1.050961971297653,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 1,
+      "nu_eff": 1.48,
+      "original_integral": 0.9495603036156935,
+      "scale_factor": 1.0531190027555326,
+      "al_support_pix": [
+        -8.963531669865644,
+        9.001919385796544
+      ]
+    },
+    {
+      "fov": 1,
+      "nu_eff": 1.6,
+      "original_integral": 0.9467185330394745,
+      "scale_factor": 1.0562801562460844,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 1,
+      "nu_eff": 1.72,
+      "original_integral": 0.947056739002285,
+      "scale_factor": 1.055902945216873,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 2,
+      "nu_eff": 1.24,
+      "original_integral": 0.9582290408453844,
+      "scale_factor": 1.0435918317793456,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 2,
+      "nu_eff": 1.36,
+      "original_integral": 0.9624500778495961,
+      "scale_factor": 1.039014929724253,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 2,
+      "nu_eff": 1.48,
+      "original_integral": 0.9605613782798982,
+      "scale_factor": 1.0410578882431496,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 2,
+      "nu_eff": 1.6,
+      "original_integral": 0.957736358805692,
+      "scale_factor": 1.0441286798874496,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    },
+    {
+      "fov": 2,
+      "nu_eff": 1.72,
+      "original_integral": 0.9576092331224408,
+      "scale_factor": 1.0442672913035072,
+      "al_support_pix": [
+        -8.963531669865644,
+        8.963531669865642
+      ]
+    }
+  ]
+}
