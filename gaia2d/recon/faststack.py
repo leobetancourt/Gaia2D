@@ -7,100 +7,6 @@ from astropy.table import (
 from gaia2d.instrument.epoch_images import (
     gate_exposure_seconds,
 )
-from gaia2d.common.helpers import (
-    AC_WINDOW_ARCSEC,
-    AL_SAMPLE_ARCSEC,
-    N_AL,
-)
-
-
-def faststack(scans, scan_angles, *, fov=1.0, pixel_size=0.025, n_al=N_AL,
-              delta_eta=AL_SAMPLE_ARCSEC, ac_window_arcsec=AC_WINDOW_ARCSEC,
-              alpha=0.05):
-    """Reconstruct an image using Harrison (2011), equations (1)--(3).
-
-    ``scans`` has shape (n_scans, n_ccd, n_al), with each CCD treated as
-    an independent observation. Angles are in radians, measured from north
-    towards east; all spatial sizes are in arcseconds. Windows are centred
-    on the origin. Pixel-centre membership follows ``build_A`` (half-open AL
-    bins and inclusive AC edges); ``ac_window_arcsec=None`` disables AC clipping.
-
-    For each pixel, sort the contributing sample fluxes q, with base weights
-    1/n_s, where n_s counts image pixel centres inside that sample. Estimate
-    r0 from the lowest max(1, floor(alpha*N)) samples, then multiply the
-    remaining weights by exp(1 - (q/r0)**2), and take the weighted mean.
-    The minimum of one sample resolves the paper's undefined alpha*N < 1
-    case. At r0 == 0 use the limiting weights: zero for nonzero tail fluxes,
-    exp(1)/n_s for zero tail fluxes. Nonfinite samples are ignored, and
-    uncovered pixels are zero.
-
-    Output values retain the input sample-flux units, as in equation (1);
-    the result is not a flux-conserving image in flux per output pixel.
-    The paper assumes positive fluxes; signed noisy values are accepted and
-    use the same squared-ratio formula without clipping.
-    """
-
-
-    scans = np.asarray(scans, dtype=float)
-    scan_angles = np.asarray(scan_angles, dtype=float)
-    if scans.ndim != 3:
-        raise ValueError("scans must have shape (n_scans, n_ccd, n_al)")
-    n_scans, n_ccd, _ = scans.shape
-    if not isinstance(n_al, (int, np.integer)) or n_al <= 0 or scans.shape[2] != n_al:
-        raise ValueError("n_al must be a positive integer matching scans.shape[2]")
-    if scan_angles.shape != (n_scans,) or not np.all(np.isfinite(scan_angles)):
-        raise ValueError("scan_angles must contain one finite angle per scan")
-    if not all(np.isfinite(x) and x > 0 for x in (fov, pixel_size, delta_eta)):
-        raise ValueError("fov, pixel_size and delta_eta must be finite and positive")
-    if ac_window_arcsec is not None and not (
-        np.isfinite(ac_window_arcsec) and ac_window_arcsec > 0
-    ):
-        raise ValueError("ac_window_arcsec must be positive and finite, or None")
-    if not np.isfinite(alpha) or not 0 < alpha < 1:
-        raise ValueError("alpha must satisfy 0 < alpha < 1")
-    n_side = int(round(fov / pixel_size))
-    if n_side < 1:
-        raise ValueError("fov / pixel_size must round to at least one pixel")
-    centers = np.linspace(-fov / 2, fov / 2, n_side, endpoint=False) + pixel_size / 2
-    east_grid, north_grid = np.meshgrid(centers, centers)
-
-    # Geometry is identical for the CCDs in a transit. Count sample footprints
-    # on the entire output grid before gathering any individual pixel's data.
-    sample_indices = np.full((n_scans, east_grid.size), -1, dtype=int)
-    sample_counts = np.zeros((n_scans, n_al), dtype=int)
-    for s, psi in enumerate(scan_angles):
-        eta = east_grid.ravel() * np.sin(psi) + north_grid.ravel() * np.cos(psi)
-        index = np.floor((eta + n_al * delta_eta / 2) / delta_eta).astype(int)
-        inside = (index >= 0) & (index < n_al)
-        if ac_window_arcsec is not None:
-            ac = east_grid.ravel() * np.cos(psi) - north_grid.ravel() * np.sin(psi)
-            inside &= np.abs(ac) <= ac_window_arcsec / 2
-        sample_indices[s, inside] = index[inside]
-        sample_counts[s] = np.bincount(index[inside], minlength=n_al)
-
-    image = np.zeros(east_grid.size, dtype=float)
-    for p in range(image.size):
-        contributing = np.flatnonzero(sample_indices[:, p] >= 0)
-        indices = sample_indices[contributing, p]
-        q = scans[contributing, :, indices].ravel()
-        weights = np.repeat(1.0 / sample_counts[contributing, indices], n_ccd)
-        finite = np.isfinite(q)
-        q, weights = q[finite], weights[finite]
-        if q.size == 0:
-            continue
-        order = np.argsort(q, kind="stable")
-        q, weights = q[order], weights[order]
-        n_low = max(1, int(np.floor(alpha * q.size)))
-        # Equation (3): these lowest-ranked samples retain their base weights.
-        r0 = np.average(q[:n_low], weights=weights[:n_low])
-        tail = q[n_low:]
-        if r0 == 0:
-            weights[n_low:] *= np.where(tail == 0, np.e, 0.0)
-        else:
-            with np.errstate(over="ignore", under="ignore"):
-                weights[n_low:] *= np.exp(1.0 - (tail / r0) ** 2)
-        image[p] = np.average(q, weights=weights)
-    return image.reshape(n_side, n_side)
 
 
 def stack_native_images(samples, fov=2., pixel_size=.02):
@@ -204,7 +110,7 @@ def stack_native_images(samples, fov=2., pixel_size=.02):
 def faststack_epoch(profiles, fov=2., pixel_size=.02, alpha=.05):
     """Harrison (2011) faststack for real epoch-image CCD profiles.
 
-    Same weighting as ``faststack`` (eqs. 1-3), but each CCD keeps its own scan
+    Weighting follows eqs. 1-3 of the paper; each CCD keeps its own scan
     angle, AL sample scale, peak registration and AC footprint, taken from the
     same projector as the RL reconstruction (``rl.build_epoch_A``). Sample values
     are the background-subtracted, per-CCD-normalized profiles that RL uses, so

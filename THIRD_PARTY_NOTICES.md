@@ -30,11 +30,14 @@ limitations are recorded beside the tables. The original publication/figures
 are not included, and no MIT relicensing of that publication is claimed.
 Please cite the paper when using these references.
 
-## Optional gaiamock dependency
+## Gaia DR4 empirical LSF
 
-`gaia2d.gaia_scan_angles` uses Kareem El-Badry's `gaiamock`
-(<https://github.com/kareemelbadry/gaiamock>) if it is installed separately.
-No gaiamock code is included here; see its own license.
+`gaia2d/instrument/dr4_lsf/` holds two Python modules and the WC1/WC2 tables from "Gaia DR4
+empirical PSFs and LSFs", a GaiaMock3+ calibration snapshot of December 5, 2026. Only the
+data path was changed. The software is under the MIT license in
+`gaia2d/instrument/dr4_lsf/LICENSE-software.txt`; `PROVENANCE.json` records the origin.
+GaiaMock3+ is at <https://github.com/cheyanneshariat/gaiamock3plus>. The models were estimated
+from public Gaia DR4 CCD samples (ESA/Gaia/DPAC); they are not DPAC calibration products.
 
 ## Survey data
 

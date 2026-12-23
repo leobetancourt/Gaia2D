@@ -9,6 +9,11 @@ from astropy.table import Table, unique, vstack
 from gaia2d.instrument import epoch_images
 
 
+# nu_eff_used_in_astrometry (5-parameter solutions) or pseudocolour (6-parameter) sets the LSF colour.
+COLUMNS = ('source_id, ra, dec, pmra, pmdec, parallax, phot_g_mean_mag, bp_rp, nu_eff_used_in_astrometry, '
+           'pseudocolour, ipd_frac_multi_peak')
+
+
 def default_cache_dir():
     return Path(os.environ.get('XDG_CACHE_HOME', Path.home()/'.cache'))/'gaia2d'
 
@@ -70,7 +75,7 @@ class Archive:
 
     def select_sources(self, source_id, radius=None):
         """Return (all sources to fit, target row); ``radius`` in arcsec selects a cone."""
-        target = self.query('SELECT source_id, ra, dec FROM gaiadr4.gaia_source '
+        target = self.query(f'SELECT {COLUMNS} FROM gaiadr4.gaia_source '
                             f'WHERE source_id = {source_id}')
         validate_catalogue(target)
         if len(target) != 1 or int(target['source_id'][0]) != source_id:
@@ -78,7 +83,7 @@ class Archive:
         if radius is None:
             return target, target[0]
         ra, dec = float(target['ra'][0]), float(target['dec'][0])
-        neighbours = self.query('SELECT source_id, ra, dec FROM gaiadr4.gaia_source '
+        neighbours = self.query(f'SELECT {COLUMNS} FROM gaiadr4.gaia_source '
             "WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), "
             f"CIRCLE('ICRS', {ra:.17g}, {dec:.17g}, {radius/3600:.17g}))")
         sources = unique(vstack([target, neighbours], metadata_conflicts='silent'), keys='source_id')

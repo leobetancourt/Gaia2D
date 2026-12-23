@@ -1,27 +1,12 @@
 """Native FBP geometry and explicit Gaia-background subtraction invariants."""
 import unittest
 import numpy as np
-from astropy.table import Table
 from gaia2d.recon.fbp import reconstruct_epoch as reconstruct_fbp
 from gaia2d.recon.rl import reconstruct_epoch as reconstruct
 from gaia2d.instrument.epoch_images import collect_windows, prepare_profiles
-from gaia2d.recon.fbp import filtered_back_projection
 from tests.test_epoch_images import epoch_fixture
 
 class EpochFBPTests(unittest.TestCase):
-    def test_native_fbp_matches_standard_ramp_and_hann(self):
-        angles = np.array([0., 17., 80., 80., 170., 197.])
-        scans = np.random.default_rng(91).normal(size=(len(angles), 1, 18))
-        profiles = [dict(angle=a, scale=.059, centre=8.5, observed=s[0]+3.,
-                         background=np.full(18, 3.)) for a, s in zip(angles, scans)]
-        for filter_name in ('ramp', 'hann'):
-            result = reconstruct_fbp(profiles, fov=1.2, pixel_size=.02, filter_name=filter_name)
-            standard = filtered_back_projection(scans, np.deg2rad(angles), fov=1.2,
-                pixel_size=.02, n_al=18, delta_eta=.059, filter_name=filter_name)
-            np.testing.assert_allclose(result['image'], standard, atol=1e-14)
-            self.assertTrue(np.any(result['image'] < 0))
-            self.assertAlmostEqual(result['angular_weights'].sum(), np.pi)
-
     def test_registered_native_profile_and_ac_support(self):
         p = dict(angle=0., scale=.059, centre=7.8, observed=np.arange(18.)+20,
                  background=np.full(18,20.), ac_scale=.18, ac_centre=0., n_ac=1)
@@ -33,6 +18,13 @@ class EpochFBPTests(unittest.TestCase):
                    | (north < -7.8*.059) | (north > (17-7.8)*.059))
         self.assertTrue(np.all(result['coverage'][outside]==0))
         self.assertTrue(np.all(result['image'][outside]==0))
+
+    def test_ac_window_follows_ac_offset(self):
+        p = dict(angle=0., scale=.059, centre=8.5, observed=np.arange(18.), background=np.zeros(18), ac_offset=.8)
+        result = reconstruct_fbp([p], fov=4., pixel_size=.05)
+        ac = -result['coords']      # scan angle 0: AC increases towards the west
+        covered = ac[(result['coverage'] > 0).any(axis=0)]
+        self.assertAlmostEqual((covered.min()+covered.max())/2, .8, delta=.05)
 
     def test_rl_subtracts_once_and_saves_signed_samples(self):
         p = dict(angle=0., scale=.059, centre=8.5, observed=np.arange(18.)/100,

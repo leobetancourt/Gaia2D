@@ -1,0 +1,40 @@
+{
+  "version": "2026-12-05",
+  "observations": "Public ESA Gaia DR4 epoch images and astrometry",
+  "software_checkout_base_commit": "4c265a120544d43325592f4f420ada07ee38cdbf",
+  "software_origin": "GaiaMock3+ development checkout; source and coefficient bytes are pinned by SHA256SUMS, independent of the base commit.",
+  "standalone_source_changes": "Copied the response modules under gaia_dr4_epsf and made two internal imports package-relative. No changes to the model evaluation or calibration tables.",
+  "selected_models": {
+    "WC0": "Empirical gate-dependent 2D PSF with across-scan motion correction where selected",
+    "WC1": "Native 18-sample LSF, stage ac",
+    "WC2": "Native 12-sample LSF, stage focal_plane"
+  },
+  "same_bytes_as_runtime_data": [
+    "dr4_bright_psf_v1.npz",
+    "dr4_motion_psf_v1.npz",
+    "dr4_ac_throughput_v1.npz",
+    "dr4_line_profiles_v1.npz",
+    "dr4_wc1_detector_lsf_v1.npz",
+    "dr4_wc2_detector_lsf_v1.npz",
+    "dr4_wc2_detector_lsf_v2.npz",
+    "dr4_faint_20261205/bright_al.npz",
+    "dr4_faint_20261205/wc1.npz",
+    "dr4_faint_20261205/wc2.npz",
+    "dr4_faint_20261205/wc1_faint_lsf.npz",
+    "dr4_faint_20261205/wc2_faint_lsf.npz",
+    "dr4_faint_20261205/manifest.json"
+  ],
+  "software_modules_from_sample_fit": [
+    "dr4_psf",
+    "dr4_motion_psf",
+    "dr4_line_response",
+    "dr4_faint_response",
+    "dr4_ac_aperture"
+  ],
+  "reference_examples": {
+    "generated_with": "GaiaMock3+ development modules in the original checkout",
+    "python": "3.12.0",
+    "numpy": "1.26.4",
+    "scipy": "1.15.1"
+  }
+}

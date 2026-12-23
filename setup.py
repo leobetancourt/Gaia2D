@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as f:
 
 setup(
     name='gaia2d',
-    version='0.1.0',
+    version='0.3.0',
     description="Reconstruct 2D sky scenes from Gaia's 1D scans.",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -15,7 +15,12 @@ setup(
             'reference/*.csv',
             'reference/*.json',
             'reference/rowell2021_fig4/*',
-        ]
+        ],
+        'gaia2d.instrument.dr4_lsf': [
+            'data/*',
+            'LICENSE-software.txt',
+            'PROVENANCE.json',
+        ],
     },
     url="https://github.com/leobetancourt/gaia2d",
     author="Leo Betancourt",
@@ -33,7 +38,6 @@ setup(
         'astropy>=6',
         'matplotlib>=3.9',
         'astroquery>=0.4.11',
-        'photutils>=1.11',
         'shapely>=2',
         'epoch-image-visualiser @ git+https://gitlab.com/icc-ub/gaia/gaiadr4_epochimages.git@0ee8960b678578943a661149e1da552891c94aaa',
     ],

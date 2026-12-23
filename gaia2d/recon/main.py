@@ -1,101 +1,197 @@
-"""Run a config: gather or simulate the data, solve, and save the result."""
-from dataclasses import asdict
-import hashlib
-import json
-from pathlib import Path
+"""Combine the windows of one or more sources and reconstruct them on one sky grid."""
+from collections import Counter
 
 import numpy as np
+from astropy import units as u
+from astropy.coordinates import SkyCoord
+from astropy.table import Table, vstack
+from scipy.sparse import csr_array, diags
 
-from gaia2d.common import helpers
-from gaia2d.instrument import epoch_images, noise, psf, simulation
+from gaia2d.instrument import epoch_images
+from gaia2d.instrument.empirical_lsf import EmpiricalLSF
 from gaia2d.recon import faststack, fbp, rl
-from gaia2d.tools import output as saving
-from gaia2d.tools.archive import write_table
+
+METHODS = ('rl', 'admm_tv', 'fbp', 'faststack')
+PSFS = ('empirical', 'mean2d', 'none')
 
 
-def _code_hashes(*modules):
-    return {m.__name__: helpers.file_hash(m.__file__) for m in modules}
+def shift_profile(p, east, north):
+    """Move a profile's origin to the point at (-east, -north) arcsec from it, in place.
+
+    In the new frame the old origin lies at (east, north).
+    """
+    psi = np.deg2rad(p['angle'])
+    al = east*np.sin(psi)+north*np.cos(psi)
+    ac = -east*np.cos(psi)+north*np.sin(psi)
+    p['centre'] -= al/p['scale']
+    p['ac_offset'] = p.get('ac_offset', 0.)+ac
+    if 'ac_centre' in p:
+        p['ac_centre'] -= ac/p['ac_scale']
 
 
-def _output_directory(settings, output_dir, default_parent):
-    """Settings-specific directory, or ``output_dir`` if it holds no other run."""
-    key = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:16]
-    output = Path(output_dir) if output_dir else Path(default_parent)/key
-    path = output/'settings.json'
-    if path.exists() and json.loads(path.read_text()) != settings:
-        raise ValueError('Output settings changed; choose a new --output-dir.')
-    output.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2)+'\n')
-    return output
+def plausible(motion):
+    """Whether fitted motion could be real: component inside the window, parallax not absurd."""
+    return motion is None or (np.hypot(motion['dra'], motion['ddec']) < 350 and -20 < motion['parallax'] < 800
+                              and np.hypot(motion['pmra'], motion['pmdec']) < 11000)
 
 
-def _check_image(image):
-    if not np.isfinite(image).all() or image.max() <= 0:
-        raise ValueError('Reconstruction produced invalid or empty image values.')
+def mark_repeated_samples(profiles, tables):
+    """Give each profile a ``keep`` mask that drops samples already read out in another window.
+
+    Neighbouring sources can be assigned the same detector pixels. A sample repeats an
+    earlier one if its absolute TDI time, FoV, CCD, gate and AC position match and its
+    value agrees. Partially overlapping (AC-shifted) samples are correlated but kept.
+    """
+    seen, repeated = {}, 0
+    for p in profiles:
+        row, af, tid = tables[p['source_id']][p['row']], p['af'], p['transit_id']
+        raw = np.asarray(p['profile'], float)
+        keep = np.ones(raw.size, bool)
+        time = (4096*((tid >> 17) & 0x3ffffffffff)+int(row['res_ref_time'])
+                + 19656*(int(row['al_win_coord'][af])+16384))
+        where = ((tid >> 15) & 3, int(row['ccd_row']), af, p['gate'] & 15,
+                 (tid & 0xfff)+int(row['ac_win_coord'][af]))
+        for i, value in enumerate(raw):
+            key = (time+19656*i, *where)
+            if key in seen and np.isclose(value, seen[key], rtol=1e-6, atol=1e-3):
+                keep[i] = False
+            else:
+                seen[key] = value
+        p['keep'] = keep
+        repeated += int((~keep).sum())
+    return repeated
 
 
-def run_target(config, archive, output_dir=None, default_parent=None):
-    """Joint native-window RL with the mean 2D effective PSF. Returns (result, output directory)."""
-    sources, target = archive.select_sources(config.source_id, config.radius)
-    tables, hashes = {}, {}
-    for row in sources:
-        sid = int(row['source_id'])
-        tables[sid], hashes[str(sid)] = archive.epoch_table(sid, float(row['ra']), float(row['dec']))
-    print(f'Preparing joint reconstruction of {len(tables)} source(s) …', flush=True)
-    records, audit, duplicates = epoch_images.prepare_native_windows(tables, include_2d=True)
+def prepare_profiles(tables, target_id, *, motion='fit', astrometry=None):
+    """Selected AL profiles of every source, in the target's frame.
 
-    ra, dec = float(target['ra']), float(target['dec'])
-    settings = dict(config=asdict(config), source_ids=[int(x) for x in sources['source_id']],
-                    ra_deg=ra, dec_deg=dec, epoch_sha256=hashes,
-                    model='native Rowell Figure 4 G0 mean 2D ePSF; native 1D and 2D AF windows',
-                    background='known additive Gaia IPD background',
-                    implementation_sha256=_code_hashes(epoch_images, helpers, psf, rl))
-    output = _output_directory(settings, output_dir,
-        default_parent or archive.cache_dir/'reconstructions'/str(config.source_id))
-    write_table(sources, output/'sources.ecsv')
-    write_table(audit, output/'selection.ecsv')
-    write_table(duplicates, output/'duplicates.ecsv')
-    selected = {p['source_id'] for p in records} | set(duplicates['source_id'])
-    if not records or selected != set(tables):
-        raise ValueError(f'No usable native AF windows for source(s) {sorted(set(tables)-selected)}; '
-                         f'see {output/"selection.ecsv"} for quality cuts. '
-                         'Joint reconstruction requires usable data for every selected source.')
+    tables: {source_id: DR4 epoch-image table}. Each source is registered with Gaia's
+    absolute sample positions and its own motion, then moved to its place relative to the
+    target at the reference epoch. motion:
+      'fit'   motion fitted to the windows' peaks; the image origin is the target's brightest
+              component. Falls back to 'gaia' where the fit is implausible, which happens
+              when neighbours dominate many windows.
+      'gaia'  catalogue values, astrometry[source_id] = dict(pmra, pmdec, parallax)
+      None    no motion (galaxies, quasars)
+    With 'gaia' and None the origin is the target's catalogue position.
+    Returns (profiles, audit of all windows, summary with one row per source).
+    """
+    per_source, audits, motions, origins = {}, [], {}, {}
+    for sid, table in tables.items():
+        windows = epoch_images.collect_windows(table)
+        catalogue = (astrometry or {}).get(sid)
+        samples, audit = epoch_images.prepare_native_samples(
+            windows, motion=catalogue if motion == 'gaia' else motion)
+        if motion == 'fit' and not plausible(audit.meta['motion']):
+            print(f'Implausible motion fit for {sid}; using Gaia catalogue values.', flush=True)
+            samples, audit = epoch_images.prepare_native_samples(windows, motion=catalogue)
+        profiles = []
+        for p in epoch_images.collapse_native_samples(samples):
+            if (p['transit_id'] >> 15) & 3 in (0, 1):
+                profiles.append(dict(p, source_id=sid))
+            else:
+                row = (audit['transit_id'] == p['transit_id']) & (audit['af'] == p['af'])
+                audit['selected'][row] = False
+        per_source[sid] = profiles
+        motions[sid] = audit.meta['motion'] or {}
+        audit.meta.clear()
+        audit.add_column(np.full(len(audit), sid), name='source_id', index=0)
+        audits.append(audit)
+        origins[sid] = SkyCoord(float(table['ra0'][0])*u.deg, float(table['dec0'][0])*u.deg)
 
-    result = rl.reconstruct_native_psf2d(records, ra, dec, fov=config.fov, pixel_size=config.pixel_size,
-        n_iter=config.iterations, smooth_sigma_pix=config.smooth_sigma, cache_dir=output/'operator')
-    _check_image(result['image'])
-    saving.save(result, output, title=str(config.source_id), fov=config.fov,
-        pixel_size=config.pixel_size, method=config.method,
-        header=dict(SRCID=str(config.source_id), NITER=int(result['iterations']), BUNIT='relative',
-                    RA_REF=ra, DEC_REF=dec,
-                    HISTORY='Joint native geometry; illustrative mean PSF; relative morphology.'))
-    return result, output
+    def component(sid):         # brightest component relative to ra0/dec0 [arcsec]
+        return np.array([motions[sid].get('dra', 0.), motions[sid].get('ddec', 0.)])/1000.
+
+    everything, summary = [], []
+    for sid, profiles in per_source.items():
+        if sid == target_id:
+            shift = np.zeros(2)
+        else:
+            offset = np.array([x.to_value(u.arcsec) for x in origins[target_id].spherical_offsets_to(origins[sid])])
+            shift = offset+component(sid)-component(target_id)
+            for p in profiles:
+                shift_profile(p, *shift)
+        everything += profiles
+        summary.append(dict(source_id=sid, east_arcsec=shift[0], north_arcsec=shift[1],
+                            n_windows=len(profiles), n_transits=len({p['transit_id'] for p in profiles}),
+                            **{k: float(motions[sid].get(k, 0.)) for k in ('dra', 'ddec', 'pmra', 'pmdec', 'parallax')}))
+    if len(tables) > 1:
+        mark_repeated_samples(everything, tables)
+    return everything, vstack(audits, metadata_conflicts='silent'), Table(rows=summary)
 
 
-def run_simulation(config, output_dir=None, default_parent=None):
-    """Simulate a scene's transits and reconstruct them. Returns (result, output directory)."""
-    sources = config.sources()
-    angles = np.asarray(config.scan_angles(), float)
-    scene = {name: np.asarray(sources[name]).tolist()
-             for name in ('source_id', 'ra', 'dec', 'phot_g_mean_flux')}
-    settings = dict(config=asdict(config), scene=scene, scan_angles_rad=angles.tolist(),
-                    implementation_sha256=_code_hashes(faststack, fbp, helpers, noise, psf, rl, simulation))
-    output = _output_directory(settings, output_dir,
-                               default_parent or Path('output')/type(config).__name__)
+def empirical_response(profiles, tables, colours, magnitudes):
+    """response_fn for the RL operators: each window uses the LSF of the source it was assigned to."""
+    lsfs = {}
+    for sid in {p['source_id'] for p in profiles}:
+        lsfs[sid] = EmpiricalLSF(tables[sid], colours[sid], magnitudes[sid]).prepare(
+            [p for p in profiles if p['source_id'] == sid])
+    return lambda p, offsets_mas: lsfs[p['source_id']](p, offsets_mas)
 
-    scans = simulation.simulate_scans(sources, scene['source_id'][0], angles, n_ccd=config.n_ccd,
-        add_noise=config.add_noise, rng=np.random.default_rng(config.seed),
-        radius_arcsec=max(1., config.fov))
-    grid = dict(fov=config.fov, pixel_size=config.pixel_size)
-    if config.method == 'fbp':
-        image = fbp.filtered_back_projection(scans, angles, **grid)
-    elif config.method == 'faststack':
-        image = faststack.faststack(scans, angles, **grid)
-    else:
-        image = rl.reconstruct_from_scans(scans, angles, n_iter=config.iterations, method=config.method,
-            smooth_sigma_pix=config.smooth_sigma, tv_weight=config.tv_weight, **grid)
-    _check_image(image)
-    result = dict(image=image, scans=scans, scan_angles=angles)
-    saving.save(result, output, title=type(config).__name__, fov=config.fov,
-                pixel_size=config.pixel_size, method=config.method)
-    return result, output
+
+def footprint(profiles, fov, pixel_size, min_ccds):
+    """Pixels inside the windows of at least ``min_ccds`` CCDs.
+
+    Pixels seen only through the LSF wings are barely constrained, and RL piles flux there.
+    """
+    geometric = rl.build_epoch_A(profiles, fov, pixel_size)[0]
+    support = np.asarray(geometric.T @ np.ones(geometric.shape[0])).ravel() >= min_ccds
+    if not support.any():
+        raise ValueError(f'No pixel is covered by {min_ccds} CCDs; lower min_ccds.')
+    return support
+
+
+def _admm_with_lsf(profiles, response_fn, support, *, fov, pixel_size, iterations, tv_weight, stack):
+    build = rl.build_psf_A_stacked if stack else rl.build_psf_A
+    operator, raw, background, coords, _ = build(profiles, fov, pixel_size, response_fn=response_fn)
+    projection = csr_array(operator.projection @ diags(support.astype(float)))
+    projection.eliminate_zeros()
+    operator = rl.FactoredALProjection(operator.response, projection)
+    diagonal = np.zeros(operator.shape[1])
+    for start in range(0, operator.shape[0], 64):       # diag(A.T A) without forming A at once
+        block = csr_array(operator.response[start:start+64] @ projection)
+        diagonal += np.asarray(block.power(2).sum(axis=0)).ravel()
+    observed = raw-background
+    image, info = rl.ADMM_TV(observed, operator, len(coords), n_iter=iterations, tv_weight=tv_weight,
+                             weighted_normal_diag=diagonal, return_info=True)
+    side = len(coords)
+    return dict(image=image.reshape(side, side), coords=coords, observed=observed, predicted=operator @ image,
+                rms=info['rms'], iterations=info['n_iter'], converged=info['converged'],
+                coverage=(operator.T @ np.ones(observed.size)).reshape(side, side))
+
+
+def solve(profiles, *, method='rl', response_fn=None, fov=3., pixel_size=.02, iterations=200,
+          smooth_sigma=0., tv_weight=.01, stack=True, min_ccds=5):
+    """Reconstruct prepared profiles. ``response_fn=None`` means no LSF in the forward model."""
+    if not profiles:
+        raise ValueError('No usable windows.')
+    grid = dict(fov=fov, pixel_size=pixel_size)
+    if method in ('fbp', 'faststack'):
+        # These combine sample values directly, so gated windows are put on the full-exposure scale.
+        profiles = [dict(p, observed=p['observed']/p['exposure_ratio'],
+                         background=p['background']/p['exposure_ratio'], exposure_ratio=1.) for p in profiles]
+        solver = fbp.reconstruct_epoch if method == 'fbp' else faststack.faststack_epoch
+        return solver(profiles, **grid)
+    if method == 'admm_tv':
+        # tv_weight is defined for windows of unit net charge, so scale the data and undo it after.
+        charge = float(np.median([(p['observed']-p['background']).sum() for p in profiles]))
+        profiles = [dict(p, observed=p['observed']/charge, background=p['background']/charge) for p in profiles]
+        if response_fn is None:
+            result = rl.reconstruct_epoch(profiles, **grid, n_iter=iterations, method='admm_tv', tv_weight=tv_weight)
+        else:
+            result = _admm_with_lsf(profiles, response_fn, footprint(profiles, fov, pixel_size, min_ccds), **grid,
+                                    iterations=iterations, tv_weight=tv_weight, stack=stack)
+        for key in ('image', 'observed', 'predicted', 'rms'):
+            result[key] = np.asarray(result[key])*charge
+        return result
+    options = dict(grid, n_iter=iterations, smooth_sigma_pix=smooth_sigma)
+    if response_fn is None:
+        return (rl.reconstruct_epoch_stacked if stack else rl.reconstruct_epoch)(profiles, **options)
+    solver = rl.reconstruct_psf_stacked if stack else rl.reconstruct_psf
+    return solver(profiles, **options, response_fn=response_fn,
+                  support=footprint(profiles, fov, pixel_size, min_ccds))
+
+
+def rejection_summary(audit, source_id):
+    reasons = Counter(str(r) for r in audit['reason'][audit['source_id'] == source_id] if str(r))
+    return ', '.join(f'{reason}: {n}' for reason, n in reasons.most_common(3)) or 'no windows'

@@ -4,7 +4,6 @@ import numpy as np
 from scipy.sparse import eye, csr_array
 from scipy.optimize import nnls
 from gaia2d.recon.rl import ADMM_TV, _gradient, _gradient_adjoint
-from gaia2d.recon.rl import build_A, reconstruct_from_scans
 from gaia2d.recon.rl import reconstruct_epoch as reconstruct, build_epoch_A as projection_matrix
 
 
@@ -71,20 +70,10 @@ class ADMMTVTests(unittest.TestCase):
         self.assertFalse(info['converged'])
         self.assertGreater(info['cg_status'][0], 0)
 
-    def test_scan_and_native_pipeline(self):
+    def test_native_pipeline(self):
         n = 8
-        coords = np.linspace(-.2, .2, n, endpoint=False)+.05/2
-        east, north = np.meshgrid(coords, coords)
         angles = np.arange(0., 180., 15.)
-        a = build_A(east, north, np.deg2rad(angles), .05, len(angles), 1, 8)
         truth = np.zeros((n,n)); truth[2:5,3:6] = .3
-        scans = (a@truth.ravel()).reshape(-1, 1, 8)
-        image, info = reconstruct_from_scans(scans+.02, np.deg2rad(angles),
-            fov=.4, pixel_size=.05, n_al=8, delta_eta=.05,
-            method='admm_tv', background=np.full_like(scans,.02),
-            tv_weight=.002, n_iter=1500, tol=1e-6, return_info=True)
-        self.assertLess(np.linalg.norm(image-truth), .02)
-        self.assertLess(info['rms'][-1], .01*info['rms'][0])
         for native in (False, True):
             profiles = [dict(angle=angle, scale=.05, centre=3.5,
                          observed=np.zeros((4,8) if native else 8),

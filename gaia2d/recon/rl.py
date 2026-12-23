@@ -6,9 +6,6 @@ from gaia2d.instrument.epoch_images import (
     sample_centres,
 )
 from gaia2d.common.helpers import (
-    AC_WINDOW_ARCSEC,
-    AL_SAMPLE_ARCSEC,
-    N_AL,
     local_coordinates,
     sky_vectors,
 )
@@ -26,73 +23,6 @@ from scipy.sparse.linalg import (
 
 
 DEFAULT_RL_ITERATIONS = 50
-
-
-def build_A(
-    east_grid,
-    north_grid,
-    psi,
-    delta_eta,
-    n_epochs,
-    n_CCD,
-    n_AL,
-    ac_window_arcsec=None,
-    normalize_samples=False,
-):
-    """
-    Build the geometric (no PSF) projection matrix.
-
-    Use build_native_A for native Gaia windows with AL-LSF weighting,
-    or build_psf_A for registered collapsed profiles with AL-LSF weighting.
-        F is given. it is the flattened array of AL samples measured by each AL profile, for all epochs. (n_epochs, n_CCD, n_AL)
-        A is constructed from the AL samples projected onto the image grid. (n_epochs*n_CCD*n_AL, n_img)
-    """
-    from scipy.sparse import csr_array
-
-    n_scans = len(psi)
-    n_img = east_grid.size
-
-    eta_size = delta_eta * n_AL
-
-    # define arrays for sparse matrix construction
-    data = []
-    rows = []
-    cols = []
-    for s in range(n_scans):
-        eta_grid = east_grid * np.sin(psi[s]) + north_grid * np.cos(psi[s])
-        if ac_window_arcsec is not None:
-            ac_grid = east_grid * np.cos(psi[s]) - north_grid * np.sin(psi[s])
-            in_ac_window = np.abs(ac_grid.ravel()) <= 0.5 * ac_window_arcsec
-        else:
-            in_ac_window = True
-        eta_flat = eta_grid.ravel() # (n_img,)
-
-        sample_index = np.floor((eta_flat + eta_size / 2) / delta_eta).astype(int)
-        # define mask for pixels inside the AC window
-        in_window = (sample_index >= 0) & (sample_index < n_AL) & in_ac_window
-        if not np.any(in_window):
-            continue
-
-        sample_index = sample_index[in_window]
-        pixel_index = np.flatnonzero(in_window)
-
-        if normalize_samples:
-            sample_counts = np.bincount(sample_index, minlength=n_AL)
-            weights = 1 / sample_counts[sample_index]
-        else:
-            weights = np.ones_like(sample_index, dtype=float)
-
-        for c in range(n_CCD):
-            rows.extend(((s * n_CCD + c) * n_AL) + sample_index)
-            cols.extend(pixel_index)
-            data.extend(weights)
-
-    data = np.array(data)
-    rows = np.array(rows)
-    cols = np.array(cols)
-
-    A = csr_array((data, (rows, cols)), shape=(n_epochs * n_CCD * n_AL, n_img))
-    return A
 
 
 def Richardson_Lucy(F, A, n_side, n_iter=DEFAULT_RL_ITERATIONS, clip_correction=10, smooth_sigma_pix=0.75, eps=1e-12, verbose=True,
@@ -178,70 +108,6 @@ def Richardson_Lucy(F, A, n_side, n_iter=DEFAULT_RL_ITERATIONS, clip_correction=
     return x
 
 
-def reconstruct_from_scans(flux, scan_angles, *, fov=1.0, pixel_size=0.025, n_al=N_AL,
-                           delta_eta=AL_SAMPLE_ARCSEC, ac_window_arcsec=AC_WINDOW_ARCSEC,
-                           n_iter=DEFAULT_RL_ITERATIONS, clip_correction=100., smooth_sigma_pix=0.75,
-                           background=None, final_smooth_sigma_pix=None, tol=None, patience=10,
-                           return_info=False, method='rl', tv_weight=0.01, rho=1.,
-                           weights=None, cg_tol=1e-6, cg_maxiter=200):
-    """Richardson-Lucy image (n_side, n_side) in e-/s per pixel from scans of
-    shape (n_scans, n_ccd, n_al); same settings as the reconstruction scripts.
-    ``background`` (e-/s per sample): known background left in the scans, added to
-    the forward model (A x + background) instead of being subtracted.
-    ``smooth_sigma_pix`` (per iteration; None/0 = off), ``final_smooth_sigma_pix``
-    (once at the end), ``tol``/``patience`` (stop when the residuals stop
-    decreasing; ``n_iter`` is then the maximum) and ``return_info`` go to
-    ``gaia2d.Richardson_Lucy``.
-
-    method='admm_tv' selects nonnegative, TV-regularized least squares (see
-    ADMM_TV). tv_weight, rho, weights and CG settings apply to that solver;
-    tol=None uses its default relative tolerance of 1e-4. RL smoothing and
-    patience settings apply only to method='rl'; TV uses no Gaussian smoothing.
-    Background/weights may be scalars, flat samples, or scan-shaped arrays.
-    """
-
-
-    flux = np.asarray(flux, float)
-    if method not in ('rl', 'admm_tv'):
-        raise ValueError("method must be 'rl' or 'admm_tv'")
-    if (flux.ndim != 3 or flux.shape[2] != n_al or not flux.size
-            or np.asarray(scan_angles).shape != (flux.shape[0],)
-            or not np.isfinite(scan_angles).all()):
-        raise ValueError('flux must have shape (n_scans, n_ccd, n_al), with one angle per scan')
-    if (not np.isfinite([fov, pixel_size, delta_eta]).all()
-            or min(fov, pixel_size, delta_eta) <= 0
-            or not np.isclose(fov/pixel_size, round(fov/pixel_size))):
-        raise ValueError('Require positive sizes and an integer number of image pixels')
-    def sample_vector(value):
-        if value is None:
-            return None
-        value = np.asarray(value, float)
-        return value.ravel() if value.shape == (flux.size,) else np.broadcast_to(value, flux.shape).ravel()
-    background = sample_vector(background)
-    n_scans, n_ccd, _ = flux.shape
-    n_side = int(round(fov / pixel_size))
-    centers = np.linspace(-fov / 2, fov / 2, n_side, endpoint=False) + pixel_size / 2
-    east_grid, north_grid = np.meshgrid(centers, centers)
-    A = build_A(east_grid, north_grid, np.asarray(scan_angles, float), delta_eta, n_scans,
-                n_ccd, n_al, ac_window_arcsec=ac_window_arcsec, normalize_samples=False)
-    if method == 'admm_tv':
-        out = ADMM_TV(flux.ravel(), A, n_side, n_iter=n_iter, tv_weight=tv_weight,
-                      rho=rho, weights=sample_vector(weights), background=background,
-                      tol=1e-4 if tol is None else tol, cg_tol=cg_tol,
-                      cg_maxiter=cg_maxiter, return_info=return_info)
-    else:
-        if weights is not None:
-            raise ValueError('weights are supported only by method=admm_tv')
-        out = Richardson_Lucy(flux.ravel(), A, n_side, n_iter=n_iter, clip_correction=clip_correction,
-                          smooth_sigma_pix=smooth_sigma_pix, verbose=False, background=background,
-                          final_smooth_sigma_pix=final_smooth_sigma_pix, tol=tol, patience=patience,
-                          return_info=return_info)
-    if return_info:
-        x, info = out
-        return x.reshape(n_side, n_side), info
-    return out.reshape(n_side, n_side)
-
-
 def build_epoch_A(profiles, fov=1.6, pixel_size=.02, ac_width=2.12):
     """Flux-summing geometric projection for mixed native 1D and 2D measurements.
 
@@ -296,6 +162,7 @@ def build_epoch_A(profiles, fov=1.6, pixel_size=.02, ac_width=2.12):
     columns, rows = np.concatenate(columns), np.concatenate(rows)
     matrix = csr_array((np.concatenate(weights), (rows, columns)), shape=(offset, n_side**2))
     covered_rows = np.asarray(matrix.sum(axis=1)).ravel() > 0
+    covered_rows &= np.concatenate([np.ravel(p.get('keep', np.ones(np.shape(p['observed']), bool))) for p in profiles])
     if not covered_rows.any():
         raise ValueError('No image pixels project into the selected samples.')
     return (matrix[covered_rows], np.concatenate(observed)[covered_rows],
@@ -520,6 +387,7 @@ def build_psf_A(profiles, fov=1.6, pixel_size=.02, *, lsf=None,
     response.eliminate_zeros()
     full_operator = FactoredALProjection(response,projection)
     covered_rows = (full_operator @ np.ones(n*n)) > 0
+    covered_rows &= np.concatenate([np.ravel(p.get('keep', np.ones(np.shape(p['observed']), bool))) for p in profiles])
     if not covered_rows.any():
         raise ValueError('No LSF-weighted sample support.')
     operator = FactoredALProjection(response[covered_rows],projection)
@@ -1004,12 +872,14 @@ def build_psf_A_stacked(profiles, fov=1.6, pixel_size=.02, *, lsf=None, nu_eff=1
         data = np.zeros(size); bg = np.zeros(size)
         for p in ps:
             centres = (np.arange(size)-p['centre'])*p['scale']
-            gain = float(p.get('exposure_ratio', 1.))   # gated windows: shorter exposure
+            # Gated windows have a shorter exposure; repeated samples (keep=False) count nowhere.
+            keep = np.asarray(p.get('keep', np.ones(size, bool)), float)
+            gain = float(p.get('exposure_ratio', 1.))*keep[:, None]
             if response_fn is None:
                 response += gain*lsf.evaluate((centres[:, None]-knots[None, :])/.059, nu_eff)
             else:
                 response += gain*response_fn(p, (centres[:, None]-knots[None, :])*1000.)
-            data += np.asarray(p['observed'], float); bg += np.asarray(p['background'], float)
+            data += keep*np.asarray(p['observed'], float); bg += keep*np.asarray(p['background'], float)
         responses.append(csr_array(response)); observed.append(data); backgrounds.append(bg)
         knot_offset += n_knots
     projection = csr_array((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),

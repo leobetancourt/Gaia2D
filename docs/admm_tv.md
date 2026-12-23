@@ -1,10 +1,10 @@
 # ADMM-TV reconstruction
 
-Gaia2D now provides an optional nonnegative, total-variation regularized
+Gaia2D provides an optional nonnegative, total-variation regularized
 least-squares solver based on Section 3.2 of [McCann et al. (2016), *Fast 3D
 reconstruction method for differential phase contrast X-ray CT*](https://bigwww.epfl.ch/publications/mccann1602.pdf),
 DOI: [10.1364/OE.24.014564](https://doi.org/10.1364/OE.24.014564).
-Existing entry points still default to Richardson-Lucy (RL).
+The default method is Richardson-Lucy (RL).
 
 ## What transfers to Gaia
 
@@ -42,31 +42,21 @@ native sample geometry do not automatically satisfy these assumptions. Applying
 an FFT convolution in place of the existing normal operator needs its own
 operator-error validation. No paper-level FFT speedup is claimed here.
 
-The existing projector remains geometric: this change does not add a PSF/LSF,
-absolute astrometry, or photometric calibration. Its reconstructed pixel flux
-retains the interpretation of the corresponding existing workflow.
+The command line uses the geometric projector by default, and the empirical-LSF one with
+`--psf empirical`. Neither gives calibrated photometry.
 
 ## Usage
 
-```python
-from gaia2d import reconstruct_from_scans
-
-image, info = reconstruct_from_scans(
-    flux, scan_angles,                 # (scan, CCD, AL); angles in radians
-    method='admm_tv',
-    tv_weight=0.01,                    # illustrative, not a calibrated default
-    rho=1.0,
-    n_iter=800,
-    background=known_background,      # omit for already-subtracted samples
-    return_info=True,
-)
-print(info['converged'], info['primal_residual'][-1], info['dual_residual'][-1])
+```bash
+gaia2d reconstruct SOURCE_ID --method admm_tv --tv-weight 0.01 --iterations 800
 ```
 
-For an existing sparse matrix, `gaia2d.ADMM_TV(F, A, n_side, ...)` returns
+The weight is illustrative, not a calibrated default. Data are scaled so the median window
+has unit net charge before the solve. The command reports if the solver did not converge.
+
+For an existing sparse matrix, `gaia2d.recon.rl.ADMM_TV(F, A, n_side, ...)` returns
 the flat image just like `Richardson_Lucy`. It accepts optional scalar or flat
 `weights`, a known additive `background`, and `cg_tol` / `cg_maxiter`.
-`reconstruct_from_scans` also accepts scan-shaped weights/background arrays.
 
 `ADMM_TV` also accepts a real `scipy.sparse.linalg.LinearOperator`, including
 the factored empirical-LSF operator from `build_psf_A`. Supply
@@ -76,8 +66,7 @@ support mask; it determines both the preconditioner and uncovered pixels.
 For `FactoredALProjection`, accumulate squared rows of
 `A.response[start:stop] @ A.projection` in small blocks (weight each squared
 row if using nonuniform weights). The forward and adjoint calculations still
-use the factors directly. Existing reconstruction entry points retain their
-previous measurement models.
+use the factors directly.
 
 For normalized, registered epoch profiles, including mixed 1D/2D native windows:
 
@@ -91,8 +80,6 @@ This entry point subtracts the supplied Gaia background exactly once. Negative
 net samples remain in the least-squares fit. `result` retains the existing image,
 coverage, prediction and sample-audit fields and adds `method` and flat
 `solver_*` diagnostic fields, which can be saved to NPZ without pickle.
-
-For simulated scenes, use `gaia2d run CONFIG.py --method admm_tv --tv-weight 0.01`.
 
 ## Parameter selection and interpretation
 
