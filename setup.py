@@ -5,7 +5,7 @@ with open("README.md", "r", encoding="utf-8") as f:
 
 setup(
     name='gaia2d',
-    version='0.3.0',
+    version='0.5.0',
     description="Reconstruct 2D sky scenes from Gaia's 1D scans.",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -16,6 +16,7 @@ setup(
             'reference/*.json',
             'reference/rowell2021_fig4/*',
         ],
+        'gaia2d.detection': ['null_maxima.npz'],
         'gaia2d.instrument.dr4_lsf': [
             'data/*',
             'LICENSE-software.txt',

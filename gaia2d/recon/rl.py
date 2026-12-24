@@ -336,6 +336,7 @@ def build_psf_A(profiles, fov=1.6, pixel_size=.02, *, lsf=None,
     east, north = np.meshgrid(coords, coords)
     east, north = east.ravel(), north.ravel()
     rows, cols, values, responses, observed, backgrounds = [], [], [], [], [], []
+    row_transit = []
     knot_offset = 0
     for p in profiles:
         data, bg = np.asarray(p['observed'], float), np.asarray(p['background'], float)
@@ -379,6 +380,7 @@ def build_psf_A(profiles, fov=1.6, pixel_size=.02, *, lsf=None,
             raise ValueError('Effective LSF must have finite nonnegative responses.')
         responses.append(csr_array(response))
         observed.append(data);backgrounds.append(bg)
+        row_transit.append(np.full(data.size, int(p.get('transit_id', len(row_transit)))))
         knot_offset += n_knots
     projection = csr_array((np.concatenate(values), (np.concatenate(rows),np.concatenate(cols))),
                             shape=(knot_offset,n*n))
@@ -391,6 +393,7 @@ def build_psf_A(profiles, fov=1.6, pixel_size=.02, *, lsf=None,
     if not covered_rows.any():
         raise ValueError('No LSF-weighted sample support.')
     operator = FactoredALProjection(response[covered_rows],projection)
+    operator.row_transit = np.concatenate(row_transit)[covered_rows]
     return operator, np.concatenate(observed)[covered_rows], np.concatenate(backgrounds)[covered_rows], coords, covered_rows
 
 
@@ -830,6 +833,7 @@ def build_psf_A_stacked(profiles, fov=1.6, pixel_size=.02, *, lsf=None, nu_eff=1
     east, north = np.meshgrid(coords, coords)
     east, north = east.ravel(), north.ravel()
     rows, cols, values, responses, observed, backgrounds = [], [], [], [], [], []
+    row_transit = []
     knot_offset = 0
     for group in _transit_groups(profiles):
         ps = [profiles[k] for k in group]
@@ -881,6 +885,7 @@ def build_psf_A_stacked(profiles, fov=1.6, pixel_size=.02, *, lsf=None, nu_eff=1
                 response += gain*response_fn(p, (centres[:, None]-knots[None, :])*1000.)
             data += keep*np.asarray(p['observed'], float); bg += keep*np.asarray(p['background'], float)
         responses.append(csr_array(response)); observed.append(data); backgrounds.append(bg)
+        row_transit.append(np.full(size, int(ps[0]['transit_id'])))
         knot_offset += n_knots
     projection = csr_array((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
                            shape=(knot_offset, n*n))
@@ -889,6 +894,7 @@ def build_psf_A_stacked(profiles, fov=1.6, pixel_size=.02, *, lsf=None, nu_eff=1
     full = FactoredALProjection(response, projection)
     covered_rows = (full @ np.ones(n*n)) > 0
     operator = FactoredALProjection(response[covered_rows], projection)
+    operator.row_transit = np.concatenate(row_transit)[covered_rows]
     return operator, np.concatenate(observed)[covered_rows], np.concatenate(backgrounds)[covered_rows], coords, covered_rows
 
 

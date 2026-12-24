@@ -9,9 +9,9 @@ from scipy.sparse import csr_array, diags
 
 from gaia2d.instrument import epoch_images
 from gaia2d.instrument.empirical_lsf import EmpiricalLSF
-from gaia2d.recon import faststack, fbp, rl
+from gaia2d.recon import faststack, fbp, osem, rl
 
-METHODS = ('rl', 'admm_tv', 'fbp', 'faststack')
+METHODS = ('rl', 'os_em', 'admm_tv', 'fbp', 'faststack')
 PSFS = ('empirical', 'mean2d', 'none')
 
 
@@ -160,8 +160,37 @@ def _admm_with_lsf(profiles, response_fn, support, *, fov, pixel_size, iteration
                 coverage=(operator.T @ np.ones(observed.size)).reshape(side, side))
 
 
+def linear_system(profiles, response_fn, *, fov, pixel_size, stack, min_ccds):
+    """(A, background-subtracted samples, transit of each row, image coordinates), as RL uses them."""
+    if response_fn is not None:
+        build = rl.build_psf_A_stacked if stack else rl.build_psf_A
+        full, raw, background, coords, _ = build(profiles, fov, pixel_size, response_fn=response_fn)
+        support = footprint(profiles, fov, pixel_size, min_ccds)
+        A = rl.FactoredALProjection(full.response, csr_array(full.projection @ diags(support.astype(float))))
+        return A, raw-background, full.row_transit, coords
+    A, raw, background, coords, covered = rl.build_epoch_A(profiles, fov, pixel_size)
+    data = raw-background
+    transit = np.concatenate([np.full(np.size(p['observed']), int(p['transit_id'])) for p in profiles])[covered]
+    if stack:
+        S = rl._stacking_matrix(profiles, covered)
+        A, data, transit = csr_array(S @ A), S @ data, transit[S.indices[S.indptr[:-1]]]
+    return A, data, transit, coords
+
+
+def ordered_subsets_em(profiles, response_fn, *, fov, pixel_size, iterations, smooth_sigma, subsets, stack,
+                       min_ccds, callback=None):
+    A, data, transit, coords = linear_system(profiles, response_fn, fov=fov, pixel_size=pixel_size, stack=stack,
+                                             min_ccds=min_ccds)
+    groups = osem.ordered_subsets(transit, {int(p['transit_id']): p['angle'] for p in profiles}, subsets)
+    side = len(coords)
+    image, info = osem.OS_EM(data, A, side, groups, iterations, smooth_sigma_pix=smooth_sigma, callback=callback)
+    return dict(image=image.reshape(side, side), coords=coords, observed=data, predicted=A @ image,
+                rms=info['rms'], iterations=iterations, subsets=len(groups),
+                coverage=(A.T @ np.ones(data.size)).reshape(side, side))
+
+
 def solve(profiles, *, method='rl', response_fn=None, fov=3., pixel_size=.02, iterations=200,
-          smooth_sigma=0., tv_weight=.01, stack=True, min_ccds=5):
+          smooth_sigma=0., tv_weight=.01, stack=True, min_ccds=5, subsets=10):
     """Reconstruct prepared profiles. ``response_fn=None`` means no LSF in the forward model."""
     if not profiles:
         raise ValueError('No usable windows.')
@@ -184,6 +213,9 @@ def solve(profiles, *, method='rl', response_fn=None, fov=3., pixel_size=.02, it
         for key in ('image', 'observed', 'predicted', 'rms'):
             result[key] = np.asarray(result[key])*charge
         return result
+    if method == 'os_em':
+        return ordered_subsets_em(profiles, response_fn, **grid, iterations=iterations, smooth_sigma=smooth_sigma,
+                                  subsets=subsets, stack=stack, min_ccds=min_ccds)
     options = dict(grid, n_iter=iterations, smooth_sigma_pix=smooth_sigma)
     if response_fn is None:
         return (rl.reconstruct_epoch_stacked if stack else rl.reconstruct_epoch)(profiles, **options)

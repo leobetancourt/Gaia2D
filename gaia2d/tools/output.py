@@ -1,12 +1,11 @@
 """Normalize, save and plot reconstructions."""
 from pathlib import Path
-import shutil
 
 import numpy as np
 from astropy.io import fits
 
 PRIMARY_RADIUS = .2     # the primary is the brightest pixel this close to the image centre [arcsec]
-PLOT_EXTENT = .7        # plots reach this far from the centre, short of the bright edge artefacts [arcsec]
+from ..reconstruction import PLOT_EXTENT    # plots reach this far from the centre [arcsec]
 
 
 def primary_peak(image, fov):
@@ -27,33 +26,19 @@ def plot_image(image, fov, path, *, title='', stretch='log', cmap='cubehelix', e
 
     extent is the half-width shown [arcsec]. North is up and east is to the left.
     """
-    import matplotlib
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.colors import AsinhNorm, LogNorm, Normalize
     from matplotlib.figure import Figure
 
-    try:
-        image = image/primary_peak(image, fov)
-    except ValueError:      # nothing at the centre: scale to the brightest pixel
-        image = image/np.max(image)
-    if stretch == 'log':
-        image, norm = np.maximum(image, 1e-3), LogNorm(vmin=1e-3, vmax=1)
-    else:
-        norm = AsinhNorm(linear_width=.03, vmin=0, vmax=1) if stretch == 'asinh' else Normalize(vmin=0, vmax=1)
-    half = min(extent, fov/2)
-    edges = np.linspace(-fov/2, fov/2, len(image)+1)
-    tex = bool(shutil.which('latex') and shutil.which('dvipng'))
-    style = {'text.usetex': tex, 'font.family': 'serif', 'mathtext.fontset': 'cm', 'axes.linewidth': 1.2}
-    with matplotlib.rc_context(style):
+    from ..reconstruction import _style, draw
+
+    with _style():
         fig = Figure(figsize=(5.5, 5.5))
         FigureCanvasAgg(fig)
         ax = fig.subplots()
-        ax.pcolormesh(edges, edges, image, norm=norm, cmap=cmap, rasterized=True)
-        ax.set(xlim=(half, -half), ylim=(-half, half), aspect='equal')
+        draw(ax, image, fov, stretch=stretch, cmap=cmap, extent=extent)
         ax.set_xlabel(r'$\rm east\ offset\ [arcsec]$', fontsize=15)
         ax.set_ylabel(r'$\rm north\ offset\ [arcsec]$', fontsize=15)
         ax.set_title(title, fontsize=18)
-        ax.tick_params(direction='in', top=True, right=True, labelsize=12)
         path = Path(path)
         fig.savefig(path.with_suffix('.png'), dpi=dpi, bbox_inches='tight')
         fig.savefig(path.with_suffix('.pdf'), dpi=dpi, bbox_inches='tight')

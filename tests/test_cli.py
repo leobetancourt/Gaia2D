@@ -51,22 +51,28 @@ def catalogue(*rows):
 
 class CLITests(unittest.TestCase):
     def test_reject_invalid_arguments_without_archive(self):
-        for tail in ([str(SID), '--radius', 'nan'], ['123.0'], ['0'], [str(SID), '--iterations', '0'],
-                     [str(SID), '--method', 'bogus'], [str(SID), '--radius', '2', '--fov', '2'],
+        for tail in (['123.0'], ['0'], [str(SID), '--iterations', '0'],
+                     [str(SID), '--method', 'bogus'],
                      [str(SID), '--fov', '1', '--pixel-size', '.3'], [str(SID), '--smooth-sigma', '-1'],
-                     [str(SID), '--method', 'fbp', '--psf', 'empirical'], [str(SID), '--method', 'fbp', '--radius', '1'],
+                     [str(SID), '--method', 'fbp', '--psf', 'empirical'], [str(SID), '--radius', '1'],
                      [str(SID), '--method', 'admm_tv', '--psf', 'mean2d']):
             with self.subTest(tail=tail), patch('astroquery.gaia.GaiaClass', side_effect=AssertionError):
                 self.assertEqual(main(['reconstruct', *tail]), 2)
+        for tail in ([], ['nan'], ['0'], ['2', '--fov', '2'], ['1', '--method', 'fbp']):
+            with self.subTest(joint=tail), patch('astroquery.gaia.GaiaClass', side_effect=AssertionError):
+                self.assertEqual(main(['joint-reconstruct', str(SID), *tail]), 2)
 
     def test_defaults_depend_on_the_psf(self):
         defaults = dict(psf='none', radius=None, fov=None, pixel_size=.02, iterations=200, smooth_sigma=None,
-                        tv_weight=.01, stack=True, min_ccds=5, nu_eff=None, motion=None, normalize=True)
+                        tv_weight=.01, stack=True, min_ccds=5, nu_eff=None, motion='fit', normalize=True)
         def settings(method='rl', **changes):
-            s = _settings(SID, method, **{**defaults, **changes})
+            s = _settings(SID, method=method, **{**defaults, **changes})
             return s['psf'], s['smooth_sigma_pix'], round(s['fov_arcsec'], 6)
         self.assertEqual(settings(), ('none', .75, 3.))
         self.assertEqual(settings(psf='empirical'), ('empirical', 0., 3.))
+        self.assertEqual(settings('os_em', psf='empirical'), ('empirical', 0., 3.))
+        counts = [_settings(SID, method=m, **{**defaults, 'iterations': None})['iterations'] for m in ('rl', 'os_em')]
+        self.assertEqual(counts, [200, 20])
         self.assertEqual(settings('faststack', radius=2.), ('none', .75, 6.))
         self.assertEqual(settings(psf='mean2d', smooth_sigma=.5), ('mean2d', .5, 6.))
 
@@ -79,7 +85,7 @@ class CLITests(unittest.TestCase):
         archive.load_data.side_effect = [{'epoch': [primary]}, {'epoch': [neighbour]}]
         with tempfile.TemporaryDirectory() as directory:
             cache, output = Path(directory)/'cache', Path(directory)/'result'
-            argv = ['reconstruct', '--psf', 'mean2d', str(SID), '--radius', '.2', '--fov', '.8',
+            argv = ['joint-reconstruct', str(SID), '.2', '--psf', 'mean2d', '--fov', '.8',
                     '--pixel-size', '.04', '--iterations', '2', '--cache-dir', str(cache), '--output-dir', str(output)]
             with patch('astroquery.gaia.GaiaClass', return_value=archive):
                 self.assertEqual(main(argv), 0)
